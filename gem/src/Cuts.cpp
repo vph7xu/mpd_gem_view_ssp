@@ -500,19 +500,48 @@ bool Cuts::min_cluster_size(const StripCluster &cluster) const
     return false;
 }
 
-bool Cuts::cluster_adc_assymetry(const StripCluster &c1, const StripCluster &c2, int detector_id) const
+//bool Cuts::cluster_adc_assymetry(const StripCluster &c1, const StripCluster &c2, int detector_id) const
+//{
+//   float c1_adc = c1.peak_charge;
+//   float c2_adc = c2.peak_charge;
+//
+//   float assymetry = abs(c1_adc - c2_adc) / abs(c1_adc + c2_adc);
+//   
+//   float criteria = ForModule("2d cluster adc assymetry", detector_id).val<float>();//m_cut.at("2d cluster adc assymetry").val<float>();
+//
+//   if(assymetry <= criteria)
+//       return true;
+//
+//   return false;
+//}
+
+bool Cuts::cluster_adc_assymetry(
+    const StripCluster &c1,
+    const StripCluster &c2,
+    int detector_id
+) const
 {
-    float c1_adc = c1.peak_charge;
-    float c2_adc = c2.peak_charge;
+    // Total cluster charge, summed over strips at their peak ADC.
+    const double qx = c1.total_charge;
+    const double qy = c2.total_charge;
 
-    float assymetry = abs(c1_adc - c2_adc) / abs(c1_adc + c2_adc);
-    
-    float criteria = ForModule("2d cluster adc assymetry", detector_id).val<float>();//m_cut.at("2d cluster adc assymetry").val<float>();
+    // Reject invalid charges.
+    if (!std::isfinite(qx) || !std::isfinite(qy))
+        return false;
 
-    if(assymetry <= criteria)
-        return true;
+    if (qx <= 0.0 || qy <= 0.0)
+        return false;
 
-    return false;
+    // X-Y cluster charge asymmetry.
+    const double asymmetry =
+        std::abs(qx - qy) / (qx + qy);
+
+    // Read configured cut.
+    const double threshold =
+        ForModule("2d cluster adc assymetry", detector_id)
+            .val<double>();
+
+    return asymmetry <= threshold;
 }
 
 bool Cuts::track_chi2([[maybe_unused]]const std::vector<StripCluster> &vc)

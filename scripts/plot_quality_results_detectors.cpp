@@ -27,7 +27,7 @@ const char* detectorNames[6] = {
     "GEM-#muRWELL tracker (layer 4)", "GEM-#muRWELL tracker (layer 5)"};
 const double positionHalfRange[6] = {60,60,190,190,60,60};
 const double peakAdcMax = 2100;
-const double clusterSizeMax = 19.5;
+const double clusterSizeMax = 9.5;
 const int timeSamples = 9;
 const double stripSumMax = 4000;
 const double clusterSumMax = 5000;
@@ -156,28 +156,28 @@ void plot_quality_results_detectors(const char* input,const char* output="",
     for(int d=0;d<6;++d) {
         const double r=positionHalfRange[d];
         page(canvas,*f,pdf,d,"Cluster overview: all surviving clusters; X left, Y right",{
-            {key("h_raw_cluster_adc_x_layer%d",d),"X: seed peak ADC","Seed peak ADC",0,peakAdcMax},
-            {key("h_raw_cluster_adc_y_layer%d",d),"Y: seed peak ADC","Seed peak ADC",0,peakAdcMax},
-            {key("h_raw_cluster_size_x_layer%d",d),"X: cluster size","Strips per cluster",-0.5,clusterSizeMax},
-            {key("h_raw_cluster_size_y_layer%d",d),"Y: cluster size","Strips per cluster",-0.5,clusterSizeMax},
-            {key("h_raw_cluster_pos_x_layer%d",d),"X: cluster position","X position [mm]",-r,r},
-            {key("h_raw_cluster_pos_y_layer%d",d),"Y: cluster position","Y position [mm]",-r,r}
+            {key("h_raw_cluster_adc_x_chargecut_layer%d",d),"X: seed peak ADC","Seed peak ADC",0,peakAdcMax},
+            {key("h_raw_cluster_adc_y_chargecut_layer%d",d),"Y: seed peak ADC","Seed peak ADC",0,peakAdcMax},
+            {key("h_raw_cluster_size_x_chargecut_layer%d",d),"X: cluster size","Strips per cluster",-0.5,clusterSizeMax},
+            {key("h_raw_cluster_size_y_chargecut_layer%d",d),"Y: cluster size","Strips per cluster",-0.5,clusterSizeMax},
+            {key("h_raw_cluster_pos_x_chargecut_layer%d",d),"X: cluster position","X position [mm]",-r,r},
+            {key("h_raw_cluster_pos_y_chargecut_layer%d",d),"Y: cluster position","Y position [mm]",-r,r}
         },++pages,logCounts,logDensity);
         page(canvas,*f,pdf,d,Form("Strips after ZS (top rows); %s (bottom row)",pairSelection),{
-            {key("h_raw_xstrip_adc_layer%d",d),"X: strip peak ADC","Strip peak ADC",0,peakAdcMax},
-            {key("h_raw_ystrip_adc_layer%d",d),"Y: strip peak ADC","Strip peak ADC",0,peakAdcMax},
-            {key("h_raw_xstrip_maxtimebin_layer%d",d),"X: peak time sample","Peak sample index (zero-based)",-0.5,timeSamples-0.5},
-            {key("h_raw_ystrip_maxtimebin_layer%d",d),"Y: peak time sample","Peak sample index (zero-based)",-0.5,timeSamples-0.5},
-            {key("h_raw_charge_correlation_cut_layer%d",d),"X-Y: peak sample cluster sum ADC","X peak sample cluster sum ADC",0,clusterSumMax,"Y peak sample cluster sum ADC",0,clusterSumMax},
+            {key("h_raw_xstrip_adc_chargecut_layer%d",d),"X: strip peak ADC","Strip peak ADC",0,peakAdcMax},
+            {key("h_raw_ystrip_adc_chargecut_layer%d",d),"Y: strip peak ADC","Strip peak ADC",0,peakAdcMax},
+            {key("h_raw_xstrip_maxtimebin_chargecut_layer%d",d),"X: peak time sample","Peak sample index (zero-based)",-0.5,timeSamples-0.5},
+            {key("h_raw_ystrip_maxtimebin_chargecut_layer%d",d),"Y: peak time sample","Peak sample index (zero-based)",-0.5,timeSamples-0.5},
+            {key("h_raw_charge_correlation_unique_layer%d",d),"X-Y: peak sample cluster sum ADC","X peak sample cluster sum ADC",0,clusterSumMax,"Y peak sample cluster sum ADC",0,clusterSumMax},
             {key("h_raw_pos_correlation_layer%d",d),"X-Y: cluster position","X position [mm]",-r,r,"Y position [mm]",-r,r}
         },++pages,logCounts,logDensity);
         if(sumPages) page(canvas,*f,pdf,d,"Additional diagnostics: sums over samples; multiplicity as recorded",{
-            {key("h_raw_xstrip_sum_adc_layer%d",d),"X: strip waveform sum","Strip sum ADC",0,stripSumMax},
-            {key("h_raw_ystrip_sum_adc_layer%d",d),"Y: strip waveform sum","Strip sum ADC",0,stripSumMax},
-            {key("h_raw_cluster_sum_adc_x_layer%d",d),"X: cluster peak sample sum","Cluster peak sample sum ADC",0,clusterSumMax},
-            {key("h_raw_cluster_sum_adc_y_layer%d",d),"Y: cluster peak sample sum","Cluster peak sample sum ADC",0,clusterSumMax},
-            {key("h_raw_x_cluster_multiplicity_layer%d",d),"X: cluster multiplicity","Clusters (zero may not be filled)",-0.5,19.5},
-            {key("h_raw_y_cluster_multiplicity_layer%d",d),"Y: cluster multiplicity","Clusters (zero may not be filled)",-0.5,19.5}
+            {key("h_raw_xstrip_sum_adc_chargecut_layer%d",d),"X: strip waveform sum","Strip sum ADC",0,stripSumMax},
+            {key("h_raw_ystrip_sum_adc_chargecut_layer%d",d),"Y: strip waveform sum","Strip sum ADC",0,stripSumMax},
+            {key("h_raw_cluster_sum_adc_x_chargecut_layer%d",d),"X: cluster peak sample sum","Cluster peak sample sum ADC",0,clusterSumMax},
+            {key("h_raw_cluster_sum_adc_y_chargecut_layer%d",d),"Y: cluster peak sample sum","Cluster peak sample sum ADC",0,clusterSumMax},
+            {key("h_raw_x_cluster_multiplicity_layer%d",d),"X: cluster multiplicity","Clusters (zero may not be filled)",-0.5,9.5},
+            {key("h_raw_y_cluster_multiplicity_layer%d",d),"Y: cluster multiplicity","Clusters (zero may not be filled)",-0.5,9.5}
         },++pages,logCounts,logDensity);
     }
     canvas.Print(pdf+"]"); saved.Copy(*gStyle); gROOT->SetBatch(oldBatch);

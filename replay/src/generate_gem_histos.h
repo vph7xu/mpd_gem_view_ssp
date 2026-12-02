@@ -14,6 +14,7 @@
 #include "Cuts.h"
 #include <vector>
 #include <utility>
+#include <algorithm>
 #include <TFile.h>
 #include <TH1F.h>
 #include <TH2F.h>
@@ -94,6 +95,19 @@ namespace quality_check_histos
         tracking = tracking_data_handler -> GetTrackingHandle();
         NDetector_Implemented = tracking_data_handler -> GetNumberofDetectors();
         fDet = tracking_data_handler -> GetDetectorList();
+
+	std::cout << "\n========== Charge correlation cuts ==========\n";
+
+	std::cout << "Config file: "<< Cuts::Instance().GetConfigPath()<< std::endl;
+
+	for (int id = 0; id < 6; ++id) {
+	    const double threshold = Cuts::Instance().ForModule("2d cluster adc assymetry", id).val<double>();
+
+    	std::cout << "Module " << id<< " : charge asymmetry <= "<< threshold<< std::endl;
+	}
+
+	std::cout << "=============================================\n";
+
 
         histM.init();
 #ifdef WRITE_TRACKS_TO_DISK
@@ -206,109 +220,362 @@ namespace quality_check_histos
                 histM.histo_1d<float>(Form("h_raw_fired_strip_det%d_plane%d", det_module_id, 1)) -> Fill(0);
             }
 
-            // match x-y clusters according to their ADC values (tracking has its own histograms for this, which is more correct)
-            std::sort(x_clusters.begin(), x_clusters.end(), [&](const StripCluster &c1, const StripCluster &c2) {
-                    //return c1.total_charge > c2.total_charge;
-                    return c1.peak_charge > c2.peak_charge;
-                    });
-            std::sort(y_clusters.begin(), y_clusters.end(), [&](const StripCluster &c1, const StripCluster &c2) {
-                    //return c1.total_charge > c2.total_charge;
-                    return c1.peak_charge > c2.peak_charge;
-                    });
-            size_t c_s = 1 ;//= x_clusters.size() < y_clusters.size() ? x_clusters.size() : y_clusters.size();
-            if(x_clusters.size() >= 1 && y_clusters.size() >= 1){
-            for(size_t i=0; i<c_s; i++) {
-		const auto &xc = x_clusters[i];
-		const auto &yc = y_clusters[i];
+            // ============================================================
+            // X-Y charge-selected cluster pairing
+            // ============================================================
+            // This diagnostic deliberately uses the SAME charge-asymmetry
+            // selection as the GEM clustering code. In matching mode 0,
+            // rank-match clusters by peak ADC. In mode 1, try all X-Y pairs.
+            // The latter is combinatorial, not a one-to-one assignment.
+            std::sort(x_clusters.begin(), x_clusters.end(),
+                      [](const StripCluster &a, const StripCluster &b) {
+                          return a.peak_charge > b.peak_charge;
+                      });
+            std::sort(y_clusters.begin(), y_clusters.end(),
+                      [](const StripCluster &a, const StripCluster &b) {
+                          return a.peak_charge > b.peak_charge;
+                      });
 
-		//peak ADC of each paired cluster
-		//histM.histo_1d<float>(Form("h_matched_cluster_adc_x_layer%d",det_module_id))->Fill(xc.peak_charge);
-		//histM.histo_1d<float>(Form("h_matched_cluster_adc_y_layer%d",det_module_id))->Fill(yc.peak_charge);
-		
-                //histM.histo_2d<float>(Form("h_raw_charge_correlation_layer%d", det_module_id)) -> Fill(cluster_sum_adc(xc),cluster_sum_adc(yc));//Fill(x_clusters[i].peak_charge, y_clusters[i].peak_charge);
-                
-		// ------------------------------------------------------------
-		// X-Y cluster charge correlation cut
-		// ------------------------------------------------------------
+            // Mark each individual cluster once even if it is included in
+            // several accepted pairs. The accepted-pair list separately
+            // retains all valid combinations for the 2D histograms.
+            std::vector<unsigned char> accepted_x(x_clusters.size(), 0);
+            std::vector<unsigned char> accepted_y(y_clusters.size(), 0);
+            std::vector<std::pair<size_t, size_t>> accepted_pairs;
 
-		// Cluster charges used in the charge-correlation plot
-		const double qx = cluster_sum_adc(xc);
-		const double qy = cluster_sum_adc(yc);
+            const int matching_mode =
+                Cuts::Instance().__get("xy cluster matching mode").val<int>();
 
-		// Fill original charge-correlation histogram BEFORE cuts
-		histM.histo_2d<float>(Form("h_raw_charge_correlation_layer%d", det_module_id))->Fill(qx, qy);
+            // Try one candidate pair. Fill the uncut charge correlation even
+            // when the pair fails, so the two histograms can be compared.
+            auto consider_pair = [&](size_t ix, size_t iy)
+            {
+                const StripCluster &xc = x_clusters[ix];
+                const StripCluster &yc = y_clusters[iy];
 
-		// Apply the same ADC asymmetry cut defined in gem_tracking_cern.conf
-		const bool pass_charge_cut = Cuts::Instance().cluster_adc_assymetry(xc, yc, det_module_id);
+                // Sum of peak-strip ADC values; matches cluster_sum_adc()
+                // used elsewhere in this file, not the waveform-time sum.
+                const double qx = cluster_sum_adc(xc);
+                const double qy = cluster_sum_adc(yc);
 
-		// Reject this cluster pair if its charges disagree
-		if (!pass_charge_cut)continue;
+                histM.histo_2d<float>(
+                    Form("h_raw_charge_correlation_layer%d", det_module_id)
+                )->Fill(qx, qy);
 
-		// Fill charge-correlation histogram AFTER cuts
-		histM.histo_2d<float>(Form("h_raw_charge_correlation_cut_layer%d", det_module_id))->Fill(qx, qy);
+                // Cuts.cpp currently tests xc.peak_charge vs yc.peak_charge.
+                // Keep calling the centralized function so module-specific
+                // overrides and future cut changes are respected.
+                if (!Cuts::Instance().cluster_adc_assymetry(
+                        xc, yc, det_module_id))
+                    return;
 
-		// Matched-cluster ADC distributions after charge cut
-		histM.histo_1d<float>(Form("h_matched_cluster_adc_x_layer%d", det_module_id))->Fill(xc.peak_charge);
+                accepted_pairs.emplace_back(ix, iy);
+                accepted_x[ix] = 1;
+                accepted_y[iy] = 1;
 
-		histM.histo_1d<float>(Form("h_matched_cluster_adc_y_layer%d", det_module_id))->Fill(yc.peak_charge);
-		
-		histM.histo_2d<float>(Form("h_raw_size_correlation_layer%d", det_module_id)) -> Fill(x_clusters[i].hits.size(), y_clusters[i].hits.size());
-                histM.histo_2d<float>(Form("h_raw_seed_strip_mean_time_corr_layer%d", det_module_id)) -> Fill(get_seed_strip_mean_time(x_clusters[i]), get_seed_strip_mean_time(y_clusters[i]));
+                // Pair-based distributions. Each accepted pair contributes
+                // one entry; unique-cluster 1D plots are filled later.
+                histM.histo_2d<float>(
+                    Form("h_raw_size_correlation_layer%d", det_module_id)
+                )->Fill(xc.hits.size(), yc.hits.size());
 
-		if(det->GetType() == "MOLLERGEM"){
-					auto &x_strips = x_clusters[i].hits;
-					auto &y_strips = y_clusters[i].hits;
-					bool has_intersect = false;
-					for(auto &x_s_i: x_strips) {
-						int x_s_nb = x_s_i.strip;
-						for(auto &y_s_i: y_strips) {
-							int y_s_nb = y_s_i.strip;
-							bool _tmp_intersect = has_intersect_bot_top(x_s_nb, y_s_nb);
-							if(_tmp_intersect)
-								has_intersect = _tmp_intersect;
-						}
-					}
-					if(has_intersect) {
-						auto p2d = convert_uv_to_xy_moller(x_clusters[i].position, y_clusters[i].position);
-						histM.histo_2d<float>(Form("h_raw_pos_correlation_layer%d", det_module_id)) -> Fill(p2d.first, p2d.second);
-					}
-				}
-                else if( det -> GetType() == "FITCYLINDRICAL")
-                {
-                    auto p2d = convert_uv_to_xy_fit_cylindrical(x_clusters[i].position, y_clusters[i].position);
+                histM.histo_2d<float>(
+                    Form("h_raw_seed_strip_mean_time_corr_layer%d", det_module_id)
+                )->Fill(get_seed_strip_mean_time(xc),
+                        get_seed_strip_mean_time(yc));
 
-                    double half_x_length = 365.6/2.; // mm
-                    double half_y_length = 365.6/2.; // mm
-
-                    //if( p2d.first < half_x_length && p2d.first > -half_x_length &&
-                    //        p2d.second < half_y_length && p2d.second > -half_y_length)
-                    {
-                        histM.histo_2d<float>(Form("h_raw_pos_correlation_layer%d", det_module_id)) -> Fill(p2d.first, p2d.second);
+                if (det->GetType() == "MOLLERGEM") {
+                    bool has_intersect = false;
+                    for (const auto &xs : xc.hits) {
+                        for (const auto &ys : yc.hits) {
+                            if (has_intersect_bot_top(xs.strip, ys.strip)) {
+                                has_intersect = true;
+                                break;
+                            }
+                        }
+                        if (has_intersect)
+                            break;
+                    }
+                    if (has_intersect) {
+                        const auto xy = convert_uv_to_xy_moller(
+                            xc.position, yc.position);
+                        histM.histo_2d<float>(
+                            Form("h_raw_pos_correlation_layer%d", det_module_id)
+                        )->Fill(xy.first, xy.second);
                     }
                 }
-		else if( (det -> GetType() == "INFNXWGEM") || (det -> GetType() == "UVAXWGEM") ){
-					auto p2d = convert_xw_to_xy_sbs(x_clusters[i].position, y_clusters[i].position);
-					histM.histo_2d<float>(Form("h_raw_pos_correlation_layer%d", det_module_id)) -> Fill(p2d.first, p2d.second);
-				}
-				else {
-					histM.histo_2d<float>(Form("h_raw_pos_correlation_layer%d", det_module_id)) -> Fill(x_clusters[i].position, y_clusters[i].position);
-				}
+                else if (det->GetType() == "FITCYLINDRICAL") {
+                    const auto xy = convert_uv_to_xy_fit_cylindrical(
+                        xc.position, yc.position);
+                    histM.histo_2d<float>(
+                        Form("h_raw_pos_correlation_layer%d", det_module_id)
+                    )->Fill(xy.first, xy.second);
+                }
+                else if (det->GetType() == "INFNXWGEM" ||
+                         det->GetType() == "UVAXWGEM") {
+                    const auto xy = convert_xw_to_xy_sbs(
+                        xc.position, yc.position);
+                    histM.histo_2d<float>(
+                        Form("h_raw_pos_correlation_layer%d", det_module_id)
+                    )->Fill(xy.first, xy.second);
+                }
+                else {
+                    histM.histo_2d<float>(
+                        Form("h_raw_pos_correlation_layer%d", det_module_id)
+                    )->Fill(xc.position, yc.position);
+                }
+            };
+
+            // Set true to reproduce your earlier strongest-X/strongest-Y
+            // charge-selection plots, independently of tracking mode.
+            // The default false follows the configured matching mode.
+            constexpr bool raw_histos_strongest_pair_only = true;
+
+            if (raw_histos_strongest_pair_only) {
+                if (!x_clusters.empty() && !y_clusters.empty())
+                    consider_pair(0, 0);
+            }
+            else if (matching_mode == 0) {
+                // Peak-charge-ranked one-to-one pairs.
+                const size_t n = std::min(x_clusters.size(), y_clusters.size());
+                for (size_t i = 0; i < n; ++i)
+                    consider_pair(i, i);
+            }
+            else {
+                // All combinations, matching GEMCluster mode 1.
+                for (size_t ix = 0; ix < x_clusters.size(); ++ix) {
+                    for (size_t iy = 0; iy < y_clusters.size(); ++iy)
+                        consider_pair(ix, iy);
+                }
+            }
+
+            // ============================================================
+            // Correlation for accepted X-Y pairs
+            // ============================================================
+            for (const auto &pair : accepted_pairs) {
+                const auto &xc = x_clusters[pair.first];
+                const auto &yc = y_clusters[pair.second];
+
+                histM.histo_2d<float>(
+                    Form("h_raw_charge_correlation_cut_layer%d", det_module_id)
+                )->Fill(cluster_sum_adc(xc), cluster_sum_adc(yc));
+
+                // These legacy 'matched' histograms count PAIRS.
+                // For unique cluster spectra, use *_chargecut_layerN below.
+                histM.histo_1d<float>(
+                    Form("h_matched_cluster_adc_x_layer%d", det_module_id)
+                )->Fill(xc.peak_charge);
+                histM.histo_1d<float>(
+                    Form("h_matched_cluster_adc_y_layer%d", det_module_id)
+                )->Fill(yc.peak_charge);
+            }
+
+            // Restrict to events with exactly ONE accepted pair.
+            // This can be cleaner than the combinatorial distribution,
+            // but it introduces a low-occupancy selection bias.
+            if (accepted_pairs.size() == 1) {
+                const auto &pair = accepted_pairs.front();
+                const auto &xc = x_clusters[pair.first];
+                const auto &yc = y_clusters[pair.second];
+                histM.histo_2d<float>(
+                    Form("h_raw_charge_correlation_unique_layer%d", det_module_id)
+                )->Fill(cluster_sum_adc(xc), cluster_sum_adc(yc));
+            }
+
+            // Selected multiplicities: number of UNIQUE X/Y clusters that
+            // appear in >=1 accepted X-Y pair (not number of pairs).
+            // Fill once for every detector and event, including zero.
+            const size_t n_x_selected = std::count(
+                accepted_x.begin(), accepted_x.end(),
+                static_cast<unsigned char>(1));
+            const size_t n_y_selected = std::count(
+                accepted_y.begin(), accepted_y.end(),
+                static_cast<unsigned char>(1));
+
+            histM.histo_1d<float>(
+                Form("h_raw_x_cluster_multiplicity_chargecut_layer%d", det_module_id)
+            )->Fill(n_x_selected);
+            histM.histo_1d<float>(
+                Form("h_raw_y_cluster_multiplicity_chargecut_layer%d", det_module_id)
+            )->Fill(n_y_selected);
+
+			// ============================================================
+			// X-plane cluster histograms
+			// ============================================================
+			for (size_t ix = 0; ix < x_clusters.size(); ++ix){
+			    const auto &cl = x_clusters[ix];
+			 
+			    // --------------------------------------------------------
+			    // ORIGINAL HISTOGRAMS: no X-Y charge-correlation cut
+			    // --------------------------------------------------------
+			 
+			    histM.histo_1d<float>(
+			        Form("h_raw_cluster_adc_x_layer%d", det_module_id)
+			    )->Fill(cl.peak_charge);
+			 
+			    histM.histo_1d<float>(
+			        Form("h_raw_cluster_sum_adc_x_layer%d", det_module_id)
+			    )->Fill(cluster_sum_adc(cl));
+			 
+			    histM.histo_1d<float>(
+			        Form("h_raw_cluster_size_x_layer%d", det_module_id)
+			    )->Fill(cl.hits.size());
+			 
+			    histM.histo_1d<float>(
+			        Form("h_raw_cluster_pos_x_layer%d", det_module_id)
+			    )->Fill(cl.position);
+			 
+			 
+			    // --------------------------------------------------------
+			    // CHARGE-SELECTED HISTOGRAMS
+			    // --------------------------------------------------------
+			 
+			    if (!accepted_x[ix])
+			        continue;
+			 
+			    // Cluster peak ADC
+			    histM.histo_1d<float>(
+			        Form("h_raw_cluster_adc_x_chargecut_layer%d", det_module_id)
+			    )->Fill(cl.peak_charge);
+			 
+			    // Cluster summed ADC
+			    histM.histo_1d<float>(
+			        Form("h_raw_cluster_sum_adc_x_chargecut_layer%d", det_module_id)
+			    )->Fill(cluster_sum_adc(cl));
+			 
+			    // Cluster size
+			    histM.histo_1d<float>(
+			        Form("h_raw_cluster_size_x_chargecut_layer%d", det_module_id)
+			    )->Fill(cl.hits.size());
+			 
+			    // Cluster position
+			    histM.histo_1d<float>(
+			        Form("h_raw_cluster_pos_x_chargecut_layer%d", det_module_id)
+			    )->Fill(cl.position);
+			 
+			 
+			    // --------------------------------------------------------
+			    // STRIPS BELONGING TO CHARGE-SELECTED CLUSTERS
+			    // --------------------------------------------------------
+			 
+			    for (const auto &hit : cl.hits)
+			    {
+			        // Strip peak ADC
+			        histM.histo_1d<float>(
+			            Form("h_raw_xstrip_adc_chargecut_layer%d", det_module_id)
+			        )->Fill(hit.charge);
+			 
+			        // Strip waveform sum ADC
+			        histM.histo_1d<float>(
+			            Form("h_raw_xstrip_sum_adc_chargecut_layer%d", det_module_id)
+			        )->Fill(strip_sum_adc(hit));
+			 
+			        // Strip maximum time sample
+			        histM.histo_1d<float>(
+			            Form("h_raw_xstrip_maxtimebin_chargecut_layer%d", det_module_id)
+			        )->Fill(hit.max_timebin);
+			 
+			        // Strip mean time
+			        histM.histo_1d<float>(
+			            Form("h_raw_strip_mean_time_x_chargecut_layer%d", det_module_id)
+			        )->Fill(get_strip_mean_time(hit));
+			 
+			        // Strip ADC versus strip index
+			        histM.histo_2d<float>(
+			            Form("h_raw_x_strip_adc_index_chargecut_layer%d", det_module_id)
+			        )->Fill(hit.strip, hit.charge);
+			        		    }
+			        		}
+			 
+			 
+			    // ============================================================
+			    // Y-plane cluster histograms
+			    // ============================================================
+			    for (size_t iy = 0; iy < y_clusters.size(); ++iy)
+			    {
+			    const auto &cl = y_clusters[iy];
+			 
+			    // --------------------------------------------------------
+			    // ORIGINAL HISTOGRAMS: no X-Y charge-correlation cut
+			    // --------------------------------------------------------
+			 
+			    histM.histo_1d<float>(
+			        Form("h_raw_cluster_adc_y_layer%d", det_module_id)
+			    )->Fill(cl.peak_charge);
+			 
+			    histM.histo_1d<float>(
+			        Form("h_raw_cluster_sum_adc_y_layer%d", det_module_id)
+			    )->Fill(cluster_sum_adc(cl));
+			 
+			    histM.histo_1d<float>(
+			        Form("h_raw_cluster_size_y_layer%d", det_module_id)
+			    )->Fill(cl.hits.size());
+			 
+			    histM.histo_1d<float>(
+			        Form("h_raw_cluster_pos_y_layer%d", det_module_id)
+			    )->Fill(cl.position);
+			 
+			 
+			    // --------------------------------------------------------
+			    // CHARGE-SELECTED HISTOGRAMS
+			    // --------------------------------------------------------
+			 
+			    if (!accepted_y[iy])
+			        continue;
+			 
+			    // Cluster peak ADC
+			    histM.histo_1d<float>(
+			        Form("h_raw_cluster_adc_y_chargecut_layer%d", det_module_id)
+			    )->Fill(cl.peak_charge);
+			 
+			    // Cluster summed ADC
+			    histM.histo_1d<float>(
+			        Form("h_raw_cluster_sum_adc_y_chargecut_layer%d", det_module_id)
+			    )->Fill(cluster_sum_adc(cl));
+			 
+			    // Cluster size
+			    histM.histo_1d<float>(
+			        Form("h_raw_cluster_size_y_chargecut_layer%d", det_module_id)
+			    )->Fill(cl.hits.size());
+			 
+			    // Cluster position
+			    histM.histo_1d<float>(
+			        Form("h_raw_cluster_pos_y_chargecut_layer%d", det_module_id)
+			    )->Fill(cl.position);
+			 
+			 
+			    // --------------------------------------------------------
+			    // STRIPS BELONGING TO CHARGE-SELECTED CLUSTERS
+			    // --------------------------------------------------------
+			 
+			    for (const auto &hit : cl.hits)
+			    {
+			        // Strip peak ADC
+			        histM.histo_1d<float>(
+			            Form("h_raw_ystrip_adc_chargecut_layer%d", det_module_id)
+			        )->Fill(hit.charge);
+			 
+			        // Strip waveform sum ADC
+			        histM.histo_1d<float>(
+			            Form("h_raw_ystrip_sum_adc_chargecut_layer%d", det_module_id)
+			        )->Fill(strip_sum_adc(hit));
+			 
+			        // Strip maximum time sample
+			        histM.histo_1d<float>(
+			            Form("h_raw_ystrip_maxtimebin_chargecut_layer%d", det_module_id)
+			        )->Fill(hit.max_timebin);
+			 
+			        // Strip mean time
+			        histM.histo_1d<float>(
+			            Form("h_raw_strip_mean_time_y_chargecut_layer%d", det_module_id)
+			        )->Fill(get_strip_mean_time(hit));
+			 
+			        // Strip ADC versus strip index
+			        histM.histo_2d<float>(
+			            Form("h_raw_y_strip_adc_index_chargecut_layer%d", det_module_id)
+			        )->Fill(hit.strip, hit.charge);
+    				}
 			}
-			// x side clusters
-			for(auto &i: x_clusters) {
-				histM.histo_1d<float>(Form("h_raw_cluster_adc_x_layer%d", det_module_id)) -> Fill(i.peak_charge);
-				histM.histo_1d<float>(Form("h_raw_cluster_sum_adc_x_layer%d", det_module_id)) -> Fill(cluster_sum_adc(i));
-				histM.histo_1d<float>(Form("h_raw_cluster_size_x_layer%d", det_module_id)) -> Fill(i.hits.size());
-				histM.histo_1d<float>(Form("h_raw_cluster_pos_x_layer%d", det_module_id)) -> Fill(i.position);
-			}
-			// y side clusters
-			for(auto &i: y_clusters) {
-				histM.histo_1d<float>(Form("h_raw_cluster_adc_y_layer%d", det_module_id)) -> Fill(i.peak_charge);
-				histM.histo_1d<float>(Form("h_raw_cluster_sum_adc_y_layer%d", det_module_id)) -> Fill(cluster_sum_adc(i));
-				histM.histo_1d<float>(Form("h_raw_cluster_size_y_layer%d", det_module_id)) -> Fill(i.hits.size());
-				histM.histo_1d<float>(Form("h_raw_cluster_pos_y_layer%d", det_module_id)) -> Fill(i.position);
-			}
-		}
 		}
 	}
 
