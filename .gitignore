@@ -95,8 +95,6 @@ gui/.qmake.stash
 .claude
 AGENTS.md
 
-database/CommonModeRange_*.txt
-database/gem_ped*.dat
 database/*bkp
 
 config/online_analysis_histogram_visibility.conf
